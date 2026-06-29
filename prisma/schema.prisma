@@ -1,0 +1,617 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+//////////////////////////////////////////////////////
+// ENUMS
+//////////////////////////////////////////////////////
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum RoleType {
+  SUPER_ADMIN
+  MANAGEMENT
+  ADMIN_HR
+  ADMIN_GA
+  ADMIN_IT
+  ADMIN_LAYANAN
+  ADMIN_K3
+  EMPLOYEE
+}
+
+enum ModuleType {
+  HR
+  LAYANAN
+  GA
+  IT
+  ADMINISTRASI
+  K3
+}
+
+enum SubmissionStatus {
+  DRAFT
+  SUBMITTED
+  IN_REVIEW
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SKIPPED
+}
+
+enum LayananType {
+  VEHICLE
+  MEETING_ROOM
+  MESS_ROOM
+}
+
+enum VehicleFuelType {
+  SOLAR
+  PERTALITE
+  PERTAMAX
+  DEXLITE
+  OTHER
+}
+
+enum VehicleStatus {
+  AVAILABLE
+  BOOKED
+  MAINTENANCE
+}
+
+enum MessRoomType {
+  SINGLE
+  DOUBLE
+}
+
+enum MessRoomStatus {
+  READY
+  OCCUPIED
+  MAINTENANCE
+}
+
+enum HrRequestType {
+  CUTI
+  IZIN
+  SAKIT
+  LEMBUR
+}
+
+enum GaActivityType {
+  SOSIAL_KEAGAMAAN
+  OLAHRAGA
+  PARTISIPASI
+  COMDEV
+  UNDANGAN
+  PENDAMPINGAN
+  TAMU
+}
+
+enum ItCategory {
+  JARINGAN
+  LAPTOP
+  WIFI
+  CCTV
+  DESAIN_SPANDUK
+  TWIBBON
+  BANNER
+}
+
+enum ItPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+enum SuratType {
+  SURAT_MASUK
+  SURAT_KELUAR
+  NDUP
+}
+
+enum NotificationType {
+  INFO
+  SUCCESS
+  WARNING
+  ERROR
+}
+
+//////////////////////////////////////////////////////
+// MASTER DATA ORGANISASI
+//////////////////////////////////////////////////////
+
+model Department {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  employees Employee[]
+}
+
+model Position {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  level       Int      @default(1)
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  employees Employee[]
+}
+
+//////////////////////////////////////////////////////
+// USER & EMPLOYEE
+//////////////////////////////////////////////////////
+
+model User {
+  id        String     @id @default(uuid())
+  email     String     @unique
+  password  String
+  status    UserStatus @default(ACTIVE)
+  lastLogin DateTime?
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  employee           Employee?
+  userRoles          UserRole[]
+  submissions        Submission[]    @relation("Requester")
+  currentSubmissions Submission[]    @relation("CurrentApprover")
+  approvals          ApprovalTrack[] @relation("Approver")
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+}
+
+model Employee {
+  id             String     @id @default(uuid())
+  nik            String     @unique
+  fullName       String
+  phone          String?
+  address        String?
+  gender         String?
+  birthDate      DateTime?
+  joinDate       DateTime?
+  photo          String?
+  annualLeave    Int        @default(12)
+  leaveRemaining Int        @default(12)
+  status         UserStatus @default(ACTIVE)
+
+  userId       String? @unique
+  departmentId String
+  positionId   String
+  supervisorId String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user           User?           @relation(fields: [userId], references: [id])
+  department     Department      @relation(fields: [departmentId], references: [id])
+  position       Position        @relation(fields: [positionId], references: [id])
+  supervisor     Employee?       @relation("Supervisor", fields: [supervisorId], references: [id])
+  subordinates   Employee[]      @relation("Supervisor")
+  stationeryLogs StationeryLog[]
+}
+
+//////////////////////////////////////////////////////
+// ACCESS CONTROL (RBAC)
+//////////////////////////////////////////////////////
+
+model Role {
+  id          String   @id @default(uuid())
+  name        RoleType @unique
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users       UserRole[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  module      String
+  action      String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  roles RolePermission[]
+}
+
+model UserRole {
+  id        String   @id @default(uuid())
+  userId    String
+  roleId    String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+}
+
+model RolePermission {
+  id           String @id @default(uuid())
+  roleId       String
+  permissionId String
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+}
+
+//////////////////////////////////////////////////////
+// CORE APPROVAL ENGINE & SUBMISSION
+//////////////////////////////////////////////////////
+
+model Submission {
+  id                String           @id @default(uuid())
+  documentNumber    String?          @unique
+  title             String
+  module            ModuleType
+  status            SubmissionStatus @default(SUBMITTED)
+  requesterId       String
+  currentStep       Int              @default(1)
+  currentApproverId String?
+  submittedAt       DateTime         @default(now())
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  // Ditambahkan onDelete: Cascade (Poin 1 & 5)
+  requester       User            @relation("Requester", fields: [requesterId], references: [id], onDelete: Cascade)
+  currentApprover User?           @relation("CurrentApprover", fields: [currentApproverId], references: [id])
+  approvalTracks  ApprovalTrack[]
+  attachments     Attachment[]
+  auditLogs       AuditLog[]
+
+  // Modul-Modul Form Relasional (Poin 4)
+  hrForm         HrForm?
+  layananForm    LayananForm?
+  gaForm         GaActivityForm?
+  itHelpdeskForm ItHelpdeskForm?
+  suratForm      SuratForm?
+  stationeryForm StationeryForm?
+  k3Form         K3Form?
+}
+
+model ApprovalFlow {
+  id           String     @id @default(uuid())
+  module       ModuleType
+  documentType String
+  name         String
+  version      Int        @default(1)
+  active       Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  steps ApprovalStep[]
+}
+
+model ApprovalStep {
+  id        String   @id @default(uuid())
+  flowId    String
+  stepOrder Int
+  role      RoleType
+  title     String
+  required  Boolean  @default(true)
+
+  flow           ApprovalFlow    @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  approvalTracks ApprovalTrack[]
+}
+
+model ApprovalTrack {
+  id             String         @id @default(uuid())
+  submissionId   String
+  approvalStepId String?
+  approverId     String?
+  status         ApprovalStatus @default(PENDING)
+  notes          String?
+  actionAt       DateTime?
+  createdAt      DateTime       @default(now())
+
+  submission   Submission    @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  approvalStep ApprovalStep? @relation(fields: [approvalStepId], references: [id], onDelete: SetNull)
+  approver     User?         @relation("Approver", fields: [approverId], references: [id]) // Relasi Full (Poin 6)
+}
+
+//////////////////////////////////////////////////////
+// DETAIL FORM PER MODUL
+//////////////////////////////////////////////////////
+
+// --- MODUL HR ---
+model HrForm {
+  id           String        @id @default(uuid())
+  submissionId String        @unique
+  submission   Submission    @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  requestType  HrRequestType
+
+  startDate        DateTime
+  endDate          DateTime
+  reason           String   @db.Text
+  attachmentUrgent String?
+}
+
+// --- MODUL LAYANAN (KENDARAAN, RAPAT, MESS) ---
+model LayananForm {
+  id           String      @id @default(uuid())
+  submissionId String      @unique
+  submission   Submission  @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  type         LayananType
+
+  description String?   @db.Text
+  startDate   DateTime?
+  endDate     DateTime?
+
+  vehicleId String?
+  vehicle   Vehicle? @relation(fields: [vehicleId], references: [id])
+
+  roomId      String?
+  meetingRoom MeetingRoom? @relation(fields: [roomId], references: [id])
+
+  messRoomId String?
+  messRoom   MessRoom? @relation(fields: [messRoomId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// --- MODUL GA (KEGIATAN & CSR) ---
+model GaActivityForm {
+  id           String         @id @default(uuid()) // Ditambahkan UUID otomatis (Poin 2)
+  submissionId String         @unique
+  submission   Submission     @relation(fields: [submissionId], references: [id], onDelete: Cascade) // Perbaikan camelCase (Poin 3)
+  activityType GaActivityType
+
+  timeScheduled DateTime
+  location      String
+  target        String
+  purpose       String   @db.Text
+  documentation String?
+}
+
+// --- MODUL IT HELPDESK & DESIGN ---
+model ItHelpdeskForm {
+  id           String     @id @default(uuid())
+  submissionId String     @unique
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  category     ItCategory
+  priority     ItPriority @default(MEDIUM)
+
+  description String    @db.Text
+  resolvedAt  DateTime?
+  resolution  String?   @db.Text
+}
+
+// --- MODUL ADMINISTRASI PERSURATAN & NDUP ---
+model SuratForm {
+  id           String     @id @default(uuid())
+  submissionId String     @unique
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  type         SuratType
+
+  nomorSurat    String?
+  tanggalSurat  DateTime?
+  perihal       String
+  disposisiDari String?
+  disposisiKe   String?
+
+  ndupSpesifikasi String? @db.Text
+}
+
+// --- MODUL STATIONERY (ALAT TULIS KANTOR) ---
+model StationeryForm {
+  id           String     @id @default(uuid())
+  submissionId String     @unique
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  itemsRequested StationeryLog[]
+}
+
+//////////////////////////////////////////////////////
+// MASTER DATA OPERASIONAL
+//////////////////////////////////////////////////////
+
+model Vehicle {
+  id          String        @id @default(uuid())
+  code        String        @unique
+  plateNumber String        @unique
+  brand       String
+  type        String
+  year        Int?
+  status      VehicleStatus @default(AVAILABLE)
+  driverName  String?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  fuelLogs FuelLog[]
+  requests LayananForm[]
+}
+
+model FuelLog {
+  id        String          @id @default(uuid())
+  vehicleId String
+  liters    Float?
+  price     Float?
+  fuelType  VehicleFuelType
+  mileage   Int?
+  notes     String?         @db.Text
+  createdAt DateTime        @default(now())
+
+  vehicle Vehicle @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+}
+
+model MeetingRoom {
+  id        String   @id @default(uuid())
+  name      String
+  capacity  Int
+  location  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  requests LayananForm[]
+}
+
+model MessRoom {
+  id           String         @id @default(uuid())
+  code         String         @unique
+  type         MessRoomType
+  status       MessRoomStatus @default(READY)
+  occupantName String?
+  checkIn      DateTime?
+  checkOut     DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  requests LayananForm[]
+}
+
+model StationeryStock {
+  id        String   @id @default(uuid())
+  itemName  String   @unique
+  stock     Int      @default(0)
+  unit      String
+  updatedAt DateTime @updatedAt
+
+  logs StationeryLog[]
+}
+
+model StationeryLog {
+  id               String   @id @default(uuid())
+  stationeryFormId String?
+  stationeryId     String
+  employeeId       String?
+  quantity         Int
+  createdAt        DateTime @default(now())
+
+  stationery     StationeryStock @relation(fields: [stationeryId], references: [id], onDelete: Cascade)
+  stationeryForm StationeryForm? @relation(fields: [stationeryFormId], references: [id], onDelete: Cascade)
+  employee       Employee?       @relation(fields: [employeeId], references: [id])
+}
+
+// --- MODUL K3 / HSE (LAPORAN UMUM & PENANGANAN) ---
+model K3Form {
+  id           String     @id @default(uuid())
+  submissionId String     @unique
+  submission   Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  medicalCheckupSummary String? @db.Text
+  kasusPAK              Int     @default(0)
+
+  countFatality         Int @default(0)
+  countDisability       Int @default(0)
+  countMedicalTreatment Int @default(0)
+  countFirstAid         Int @default(0)
+  countPropertyDamage   Int @default(0)
+  countNearMiss         Int @default(0)
+
+  unsafeActionLogs    String? @db.Text
+  unsafeConditionLogs String? @db.Text
+  statusPenyelesaian  String  @default("OPEN")
+
+  limbahB3Volume     Float   @default(0.0)
+  limbahNonB3Volume  Float   @default(0.0)
+  logKasusPencemaran String? @db.Text
+  monitoringTanaman  String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+//////////////////////////////////////////////////////
+// FILE, LOGS, NOTIFICATION & UTILITIES
+//////////////////////////////////////////////////////
+
+model Attachment {
+  id           String   @id @default(uuid())
+  submissionId String
+  originalName String
+  fileName     String
+  filePath     String
+  mimeType     String
+  fileSize     Int
+  uploadedBy   String
+  uploadedAt   DateTime @default(now())
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id           String      @id @default(uuid())
+  submissionId String?
+  userId       String?
+  module       ModuleType?
+  action       String
+  method       String?
+  targetId     String?
+  description  String?     @db.Text
+  ipAddress    String?
+  userAgent    String?
+  createdAt    DateTime    @default(now())
+
+  submission Submission? @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  user       User?       @relation(fields: [userId], references: [id])
+}
+
+model Notification {
+  id        String           @id @default(uuid())
+  userId    String
+  title     String
+  message   String
+  type      NotificationType @default(INFO)
+  isRead    Boolean          @default(false)
+  readAt    DateTime?
+  url       String?
+  createdAt DateTime         @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Menu {
+  id             String  @id @default(uuid())
+  title          String
+  icon           String?
+  path           String
+  order          Int
+  permissionCode String
+}
+
+model NotificationTemplate {
+  id        String   @id @default(uuid())
+  code      String   @unique
+  title     String
+  body      String
+  createdAt DateTime @default(now())
+}
+
+model SystemSetting {
+  id          String  @id @default(uuid())
+  key         String  @unique
+  value       String
+  description String?
+}
+
+model AppVersion {
+  id          String   @id @default(uuid())
+  version     String
+  build       Int
+  description String?
+  createdAt   DateTime @default(now())
+}

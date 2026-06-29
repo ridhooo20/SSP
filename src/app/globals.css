@@ -5,11 +5,10 @@
   --foreground: #171717;
 }
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+@theme {
+  --color-ssp-blue: #003298; /* Warna Primer */
+  --color-ssp-yellow: #ffff01; /* Warna Highlight */
+  --color-ssp-gold: #da9f28; /* Warna Sekunder */
 }
 
 @media (prefers-color-scheme: dark) {
